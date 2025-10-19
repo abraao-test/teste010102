@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jogo Calendário Vacinal Adolescente - 5 Fases (Seringa)</title>
+<style>
+:root{--bg:#071524;--txt:#e6f0ff;--accent:#64d2ff;--seringa:#64ffda}
+body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#061021 0%,#072035 100%);color:var(--txt);display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+.wrap{width:960px;max-width:100%;background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.02));border-radius:12px;padding:18px;box-shadow:0 8px 30px rgba(2,6,23,0.6)}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+button{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;font-weight:600;cursor:pointer}
+#game{background:linear-gradient(180deg,#0b2a3a 0%, #08324a 100%);width:100%;height:420px;border-radius:10px;position:relative;overflow:hidden}
+canvas{display:block;width:100%;height:100%;background:transparent}
+.hud{position:absolute;left:12px;top:12px;background:rgba(0,0,0,0.35);padding:8px 10px;border-radius:8px;font-size:14px}
+.modal{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#0f1724;padding:18px;border-radius:12px;min-width:320px;z-index:20;box-shadow:0 10px 40px rgba(2,6,23,0.6)}
+.hidden{display:none}
+.btn-ghost{background:transparent;border:1px solid rgba(255,255,255,0.08);padding:6px 10px;border-radius:8px;color:var(--txt);cursor:pointer}
+a.download-link{color:#64d2ff;font-weight:bold;text-decoration:none;font-size:16px;margin-top:10px;display:inline-block;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>Jogo: Calendário Vacinal Adolescente — 5 Fases</h1>
+<div class="controls">
+<button id="startBtn">Iniciar</button>
+<button id="pauseBtn" class="btn-ghost">Pausar</button>
+<button id="resetBtn" class="btn-ghost">Reiniciar</button>
+</div>
+</header>
+<div id="game">
+<canvas id="c" width="960" height="420"></canvas>
+<div class="hud" id="hud">Pontuação: 0</div>
+<div class="modal" id="modal">
+<h3>Como jogar</h3>
+<p>Pressione <strong>Espaço</strong> ou clique para pular. Colete vacinas (azuis) e responda perguntas. Evite obstáculos vermelhos.</p>
+<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+<button id="closeModal" class="btn-ghost">Fechar</button>
+<button id="startFromModal">Começar</button>
+</div>
+</div>
+<div id="quizModal" class="modal hidden">
+<h3 id="quizTitle">Pergunta</h3>
+<p id="quizText"></p>
+<div id="quizChoices"></div>
+<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+<button id="skipQ" class="btn-ghost">Pular</button>
+</div>
+</div>
+<div id="endModal" class="modal hidden">
+<h3>Fim de jogo</h3>
+<p>Sua pontuação: <strong id="finalScore">0</strong></p>
+<p style="margin-top:8px;font-weight:700">Vacinar-se é proteger o hoje e o amanhã.</p>
+<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+<button id="playAgain">Jogar Novamente</button>
+</div>
+</div>
+</div>
+</div>
+<script>
+// --- Vacinas e perguntas ---
+const VACCINES = [
+{id:'hpv', name:'HPV', age:'11‑14 anos', q:'Para que serve a vacina HPV?', choices:['Prevenir cânceres e lesões','Tratar infecção','Somente verrugas'], answer:0},
+{id:'menACWY', name:'Meningocócica ACWY', age:'11‑12 anos', q:'Contra qual condição protege?', choices:['Meningite','Pneumonia','Bronquite'], answer:0},
+{id:'tdap', name:'dTpa', age:'11‑12 anos', q:'Por que receber dTpa?', choices:['Manter proteção difteria/tétano/coqueluche','Prevenir hepatite','Imunizar sarampo'], answer:0},
+{id:'influenza', name:'Influenza', age:'Anualmente', q:'Frequência da Influenza?', choices:['Anualmente','Uma vez','A cada 10 anos'], answer:0},
+{id:'covid', name:'COVID-19', age:'Conforme esquema', q:'Por que vacinar contra COVID?', choices:['Reduz gravidade/transmissão','É cura','Só para adultos'], answer:0}
+];
+
+let currentPhase=1,totalPhases=5;
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+let W=canvas.width,H=canvas.height,gameRunning=false,paused=false,score=0,collected=0,lives=3;
+let player={x:80,y:H-80,w:36,h:48,vy:0,jumping:false};
+let gravity=0.9,spawnTimer=0,obstacles=[],collectibles=[];
+function resizeCanvas(){const ratio=window.devicePixelRatio||1;canvas.width=Math.floor(canvas.clientWidth*ratio);canvas.height=Math.floor(canvas.clientHeight*ratio);W=canvas.width;H=canvas.height;}
+window.addEventListener('resize',resizeCanvas);resizeCanvas();
+
+function draw(){
+ctx.clearRect(0,0,W,H);
+ctx.fillStyle='#07243a';ctx.fillRect(0,0,W,H);
+ctx.fillStyle='#052c3b';ctx.fillRect(0,H-60,W,60);
+// personagem Zé Gotinha
+ctx.fillStyle='#64d2ff';ctx.beginPath();ctx.arc(player.x+player.w/2,player.y+player.h/2,player.w/2,0,Math.PI*2);ctx.fill();
+ctx.fillStyle='#fff';ctx.fillRect(player.x+8,player.y+12,player.w-16,player.h/2);
+for(let o of obstacles){ctx.fillStyle='#ff4d4d';ctx.fillRect(o.x,o.y,o.w,o.h);}
+for(let c of collectibles){ctx.fillStyle='#64ffda';ctx.fillRect(c.x,c.y,28,28);ctx.fillStyle='#013246';ctx.fillText('V',c.x+8,c.y+18);}
+}
+
+function collide(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;}
+function jump(){if(!player.jumping){player.vy=-14;player.jumping=true;}}
+function updateHUD(){document.getElementById('hud').textContent=`Fase: ${currentPhase}/${totalPhases} | Pontuação: ${score} | Vacinas: ${collected} | Vidas: ${lives}`;}
+
+document.getElementById('startBtn').addEventListener('click',()=>startGame());
+document.getElementById('startFromModal').addEventListener('click',()=>startGame());
+document.getElementById('closeModal').addEventListener('click',()=>document.getElementById('modal').classList.add('hidden'));
+document.getElementById('pauseBtn').addEventListener('click',()=>{paused=!paused;document.getElementById('pauseBtn').textContent=paused?'Retomar':'Pausar';if(!paused)requestAnimationFrame(gameLoop);});
+window.addEventListener('keydown',(e)=>{if(e.code==='Space'){e.preventDefault();jump();}});
+window.addEventListener('pointerdown',()=>{jump();});
+
+function startGame(){obstacles=[];collectibles=[];score=0;collected=0;lives=3;currentPhase=1;gameRunning=true;paused=false;updateHUD();requestAnimationFrame(gameLoop);}
+
+function spawnEntity(){const r=Math.random(); if(r<0.5){const v=VACCINES[Math.floor(Math.random()*VACCINES.length)]; collectibles.push({x:W+40,y:H-60-40-Math.random()*80,w:28,h:28,kind:'vaccine',meta:v});} else {obstacles.push({x:W+40,y:H-60-30,w:36,h:36,kind:'obs'});}}
+
+function pauseForQuiz(meta){paused=true;document.getElementById('quizModal').classList.remove('hidden');document.getElementById('quizTitle').textContent=`${meta.name} — ${meta.age}`;document.getElementById('quizText').textContent=meta.q;const choicesDiv=document.getElementById('quizChoices');choicesDiv.innerHTML='';meta.choices.forEach((c,i)=>{const b=document.createElement('button');b.textContent=c;b.className='btn-ghost';b.style.display='block';b.onclick=()=>{if(i===meta.answer){score+=15;}else{score=Math.max(0,score-5);}paused=false;document.getElementById('quizModal').classList.add('hidden');updateHUD();}};choicesDiv.appendChild(b);});setTimeout(()=>{paused=false;document.getElementById('quizModal').classList.add('hidden');updateHUD();},30000);}
+
+function gameLoop(){
+if(!gameRunning||paused)return;
+player.vy+=gravity;player.y+=player.vy;
+if(player.y+player.h>H-60){player.y=H-60-player.h;player.vy=0;player.jumping=false;}
+spawnTimer+=1;if(spawnTimer>60){spawnEntity();spawnTimer=0;}
+for(let i=obstacles.length-1;i>=0;i--){const o=obstacles[i];if(collide(player,o)){obstacles.splice(i,1);lives--;score=Math.max(0,score-5);updateHUD();if(lives<=0)endGame();}}
+for(let i=collectibles.length-1;i>=0;i--){const c=collectibles[i];if(collide(player,c)){collectibles.splice(i,1);collected++;pauseForQuiz(c.meta);}}
+draw(); if(gameRunning&&!paused)requestAnimationFrame(gameLoop);
+}
+
+function endGame(){gameRunning=false;document.getElementById('finalScore').textContent=score;document.getElementById('endModal').classList.remove('hidden');}
+document.getElementById('playAgain').addEventListener('click',()=>{document.getElementById('endModal').classList.add('hidden');startGame();});
+</script>
+<div style="text-align:center;margin-top:10px;"><a href="/mnt/data/Jogo_Calendario_Vacinal_5Fases_Seringa_Final.html" download class="download-link">Clique aqui para baixar o jogo</a></div>
+</body>
+</html>
